@@ -1,3 +1,4 @@
+import csv
 import html
 import io
 import json
@@ -329,3 +330,87 @@ def test_import_rejects_bad_jump_target(client):
     jumps = dict(JUMPS, jumps={"Q1": {"租赁": "Q99"}})
     response = upload(client, jumps=jumps)
     assert "导入失败" in response.get_data(as_text=True)
+
+
+def test_downloaded_csv_can_be_reimported_after_reordering(client):
+    """Download -> reorder columns -> upload as a new batch keeps answers."""
+    upload(client)
+
+    def table(batch_id):
+        text = client.get("/batch/%d/export.csv" % batch_id).data.decode(
+            "utf-8-sig")
+        reader = csv.DictReader(io.StringIO(text))
+        return text, reader.fieldnames, [dict(row) for row in reader]
+
+    text, header, rows = table(1)
+    # Reverse the column order, including the statistics columns.
+    reordered = list(reversed(header))
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(reordered)
+    for row in rows:
+        writer.writerow([row[name] for name in reordered])
+
+    response = client.post("/upload", data={
+        "csv_file": (io.BytesIO(output.getvalue().encode("utf-8")),
+                     "downloaded.csv"),
+        "json_file": (io.BytesIO(json.dumps(JUMPS).encode("utf-8")),
+                      "jumps.json"),
+    }, content_type="multipart/form-data", follow_redirects=True)
+    assert "已导入" in response.get_data(as_text=True)
+
+    _, header2, rows2 = table(2)
+    assert header2 == header
+    assert rows2 == rows
+
+
+def test_downloaded_csv_with_question_colliding_with_stats(client):
+    """A question titled 漏答题干 keeps its answers through a round trip."""
+    jumps = {
+        "order": ["Q1", "Q2", "漏答题干"],
+        "titles": {"Q1": "设备来源", "Q2": "年费用", "漏答题干": "漏答题干"},
+        "types": {"Q1": "single", "Q2": "number", "漏答题干": "text"},
+        "options": {"Q1": ["自购", "租赁"]},
+        "jumps": {"Q1": {"自购": "Q2", "租赁": "Q2"}},
+    }
+    csv_text = ("户号,Q1 设备来源,Q2 年费用,漏答题干\n"
+                "H1,自购,100,这是原答案\n")
+    upload(client, csv_text=csv_text, jumps=jumps)
+    first = client.get("/batch/1/export.csv").data.decode("utf-8-sig")
+    assert "漏答题干 漏答题干" in first.splitlines()[0]
+    assert "这是原答案" in first
+
+    response = client.post("/upload", data={
+        "csv_file": (io.BytesIO(first.encode("utf-8")), "export.csv"),
+        "json_file": (io.BytesIO(json.dumps(jumps).encode("utf-8")),
+                      "jumps.json"),
+    }, content_type="multipart/form-data", follow_redirects=True)
+    body = response.get_data(as_text=True)
+    assert "已导入" in body
+
+    second = client.get("/batch/2/export.csv").data.decode("utf-8-sig")
+    assert second == first
+
+
+def test_ambiguous_headers_reject_whole_batch(client):
+    jumps = {
+        "order": ["Q1", "Q1 租赁"],
+        "titles": {"Q1": "租赁", "Q1 租赁": "租赁"},
+        "types": {"Q1": "text", "Q1 租赁": "text"},
+        "jumps": {},
+    }
+    csv_text = "户号,Q1 租赁\nH1,答案\n"
+    response = upload(client, csv_text=csv_text, jumps=jumps)
+    body = response.get_data(as_text=True)
+    assert "整批未入库" in body
+    assert "第 2 列" in body
+    assert "Q1 租赁" in body
+    # Nothing was stored: no batch exists.
+    assert client.get("/batch/1").status_code == 404
+
+
+def test_existing_batches_still_download_from_original_url(client):
+    upload(client)
+    response = client.get("/batch/1/export.csv")
+    assert response.status_code == 200
+    assert "attachment" in response.headers.get("Content-Disposition", "")

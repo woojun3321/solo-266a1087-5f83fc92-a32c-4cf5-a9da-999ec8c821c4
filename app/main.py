@@ -92,6 +92,9 @@ def upload():
     try:
         definition, warnings, rows, _, _ = importer.parse(
             csv_file.read(), json_file.read())
+    except importer.HeaderConflict as error:
+        flash("导入失败，整批未入库：%s" % error, "error")
+        return redirect(url_for("index"))
     except (importer.ImportError_, engine.DefinitionError) as error:
         flash("导入失败：%s" % error, "error")
         return redirect(url_for("index"))
@@ -221,18 +224,24 @@ def _render_household(info, record, stored):
 
 @app.get("/batch/<int:batch_id>/export.csv")
 def export_csv(batch_id):
+    """The analysis CSV for a batch (the original download address).
+
+    Headers stay readable: each question keeps its original ``题号 题干``
+    form unless that would be ambiguous on re-import, in which case only that
+    column is marked ``[[题号]] 题干``.  The statistics columns (``当前路径``,
+    ``已答题数``, ``首个漏答题``, ``漏答题干``) are unchanged, so the
+    downloaded file can be uploaded again as a new batch.
+    """
     connection = get_db()
     info = load_batch_or_404(connection, batch_id)
     definition = info["definition"]
     households = storage.list_households(connection, batch_id)
 
     qids = [question["id"] for question in definition]
-    titles = {question["id"]: question["title"] for question in definition}
-
     output = io.StringIO()
     writer = csv.writer(output)
     header = ["户号", "当前路径", "已答题数"]
-    header += ["%s %s" % (qid, titles[qid]) for qid in qids]
+    header += importer.analysis_headers(definition)
     header += ["首个漏答题", "漏答题干"]
     writer.writerow(header)
 

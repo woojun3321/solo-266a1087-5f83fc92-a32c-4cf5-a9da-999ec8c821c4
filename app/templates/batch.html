@@ -10,6 +10,7 @@
     </div>
     <div class="actions">
       <a class="button" href="{{ url_for('export_csv', batch_id=batch.id) }}">下载分析用 CSV</a>
+      <a class="button secondary" href="{{ url_for('export_definition', batch_id=batch.id) }}">题目定义 JSON</a>
     </div>
   </div>
 </section>

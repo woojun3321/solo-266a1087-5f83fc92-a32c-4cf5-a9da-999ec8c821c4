@@ -4,7 +4,8 @@
 <section class="card">
   <h1>导入答卷</h1>
   <p class="muted">上传带户号的答卷 CSV 和 JSON 跳题表。导入时按跳题规则推演每户路径，
-    只采用走到题目上的答案；第一条空答之后的值会被忽略。</p>
+    只采用走到题目上的答案；第一条空答之后的值会被忽略。下载过的分析 CSV 可连同该批次的
+    题目定义 JSON（批次页可下载）再次上传为新批次，调换列序不影响结果。</p>
   <form method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
     <label>答卷 CSV
       <input type="file" name="csv_file" accept=".csv,text/csv" required>
